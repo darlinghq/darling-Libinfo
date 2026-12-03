@@ -66,6 +66,8 @@ add_circular(system_info FAT
 		compiler_rt
 		launch
 		system_trace
+		# the mDNS lookup module (lookup.subproj/mdns_module.c) calls DNSServiceQueryRecord
+		system_dnssd
 
 		# On macOS, this dependency is not included in `libsystem_info`. However,
 		# due to a Darling specific change (see `darling-resolver/resolver.c`), we
