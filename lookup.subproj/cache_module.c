@@ -21,6 +21,9 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include "libinfo_common.h"
 
 #include <si_module.h>
@@ -478,6 +481,7 @@ si_module_static_cache(void)
 
 	static dispatch_once_t once;
 
+#if __BLOCKS__
 	dispatch_once(&once, ^{
 		cache_si_private_t *cache;
 		int i, j;
@@ -492,6 +496,25 @@ si_module_static_cache(void)
 			}
 		}
 	});
+#else
+	if (libinfo_once_enter(&once)) {
+	do {
+		cache_si_private_t *cache;
+		int i, j;
+		
+		cache = calloc(1, sizeof(cache_si_private_t));
+		si.name = strdup("cache");
+		si.private = cache;
+
+		for (i = 0; i < CACHE_COUNT; i++) {
+			for (j = 0; j < CACHE_MAX; j++) {
+				pthread_mutex_init(&(cache->cache_store[i].mutex), NULL);
+			}
+		}
+		} while (0);
+	libinfo_once_leave(&once);
+	}
+#endif
 
 	return &si;
 }

@@ -20,8 +20,16 @@
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
+#if defined(__ppc__) /* os_log and os_unfair_lock are post-10.5 */
+#include "../ppc-include/os/lock.h"
+#else
 #include <os/lock.h>
+#endif
+#if defined(__ppc__) /* os_log and os_unfair_lock are post-10.5 */
+#include "../ppc-include/os/log.h"
+#else
 #include <os/log.h>
+#endif
 #include <mach/mach_time.h>
 #include <net/ntstat.h>
 #include <ifaddrs.h>

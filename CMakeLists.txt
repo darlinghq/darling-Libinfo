@@ -40,7 +40,27 @@ make_fat(info-dns
 )
 
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_info.dylib")
-add_circular(system_info FAT
+# The ppc slice (opt-in, see cmake/darling_ppc.cmake): the lookup of users, groups and addresses without the
+# DirectoryService module (ds_module.c, needs opendirectoryd and Blocks) and the multi-user module (muser_module.c,
+# a post-10.5 module for the Linux multi-user lookup), without mDNS lookups (DS_AVAILABLE is not defined), without
+# membership.c (the mbr_* functions ask opendirectoryd over XPC) and configuration_profile.c (XPC); os_log and
+# os_unfair_lock are replaced by the headers of ppc-include
+set(libinfo_ppc_dirs ${CMAKE_CURRENT_SOURCE_DIR}/lookup.subproj ${CMAKE_CURRENT_SOURCE_DIR}/gen.subproj
+	${CMAKE_CURRENT_SOURCE_DIR}/membership.subproj ${CMAKE_CURRENT_SOURCE_DIR}/util.subproj)
+set(libinfo_ppc_sources "")
+foreach (f cache_module file_module getnameinfo_link ils kvbuf libinfo search_module si_compare si_data si_getaddrinfo si_module thread_data)
+	list(APPEND libinfo_ppc_sources lookup.subproj/${f}.c)
+endforeach ()
+foreach (f ether_addr getifaddrs getifmaddrs if_indextoname if_nameindex if_nametoindex ip6opt map_v4v6 rthdr vars)
+	list(APPEND libinfo_ppc_sources gen.subproj/${f}.c)
+endforeach ()
+list(APPEND libinfo_ppc_sources util.subproj/hton.c dns.subproj/herror.c dns.subproj/res_comp.c dns.subproj/res_query.c darling-resolver/resolver.c)
+add_circular(system_info FAT PPC PPC_STRICT
+	PPC_SOURCES ${libinfo_ppc_sources}
+	PPC_OPTIONS -DPRIVATE -UDS_AVAILABLE -I${CMAKE_CURRENT_SOURCE_DIR}/ppc-include -I${CMAKE_CURRENT_SOURCE_DIR} -I${CMAKE_CURRENT_SOURCE_DIR}/Libinfo -I${CMAKE_CURRENT_SOURCE_DIR}/lookup.subproj
+		-I${CMAKE_CURRENT_SOURCE_DIR}/../libc/locale -I${CMAKE_CURRENT_SOURCE_DIR}/../libc/locale/FreeBSD
+		-I${CMAKE_CURRENT_SOURCE_DIR}/../libc/pthreads -I${CMAKE_CURRENT_SOURCE_DIR}/../libc/stdtime/FreeBSD
+	PPC_SIBLINGS system_c system_kernel system_malloc system_pthread platform system_dyld resolv-darwin
 	OBJECTS
 		$<TARGET_OBJECTS:info-util>
 		$<TARGET_OBJECTS:info-dns>

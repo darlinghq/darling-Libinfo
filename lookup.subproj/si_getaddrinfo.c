@@ -32,7 +32,11 @@
 #include <sys/socket.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#if defined(__ppc__) /* os_log and os_unfair_lock are post-10.5 */
+#include "../ppc-include/os/log.h"
+#else
 #include <os/log.h>
+#endif
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>

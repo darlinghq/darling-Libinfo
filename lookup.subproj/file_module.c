@@ -21,6 +21,9 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include <si_module.h>
 #include <paths.h>
 #include <stdio.h>
@@ -44,7 +47,16 @@
 #endif
 
 /* notify SPI */
+#if defined(__ppc__)
+/* libnotify is not part of the ppc slice yet (a known gap): no notification token is ever obtained, so the files are
+ * validated by their modification times */
+#define notify_register_check(name, token) (1)
+#define notify_peek(token, val) (1)
+#define VALIDATION_NOTIFY_MASK 0
+#else
 uint32_t notify_peek(int token, uint32_t *val);
+#define VALIDATION_NOTIFY_MASK (VALIDATION_MASK_HOSTS | VALIDATION_MASK_SERVICES | VALIDATION_MASK_PROTOCOLS)
+#endif
 
 extern uint32_t gL1CacheEnabled;
 
@@ -1875,6 +1887,7 @@ _fsi_get_device_path(dev_t target_dev)
 static si_item_t *
 _fsi_fs_root(si_mod_t *si)
 {
+#if __BLOCKS__
 	dispatch_once(&rootfs_once, ^{
 		struct stat rootstat;
 		struct statfs rootfsinfo;
@@ -1909,6 +1922,45 @@ _fsi_fs_root(si_mod_t *si)
 		rootfs = (si_item_t *)LI_ils_create("L4488sssss44", (unsigned long)si, CATEGORY_FS, 1, 0LL, 0LL, root_spec, root_path, rootfsinfo.f_fstypename, FSTAB_RW, FSTAB_RW, 0, 1);
 		free(root_spec);
 	});
+#else
+	if (libinfo_once_enter(&rootfs_once)) {
+	do {
+		struct stat rootstat;
+		struct statfs rootfsinfo;
+		char *root_spec;
+		const char *root_path = "/";
+
+		if (stat(root_path, &rootstat) < 0) break;
+ 		if (statfs(root_path, &rootfsinfo) < 0) break;
+
+		// Check to make sure we're not looking at a synthetic root:
+		if (string_equal(rootfsinfo.f_fstypename, "synthfs")) {
+			root_path = "/root";
+        		if (stat(root_path, &rootstat) < 0) break;
+			if (statfs(root_path, &rootfsinfo) < 0) break;
+		}
+
+		root_spec = _fsi_get_device_path(rootstat.st_dev);
+		
+		// In case root is mounted from snapshot, _fsi_get_device_path will return NULL as the device name does not comply to
+		// /dev/diskAAsBB, but in the format of snap@/dev/diskAAsBB, in that case f_mntfromname has the correct device name, so return it
+		if (root_spec == NULL) {
+			const char *mntfromname = rootfsinfo.f_mntfromname;
+			size_t len = sizeof(rootfsinfo.f_mntfromname);
+			const char *p;
+			while ((p = strnstr(mntfromname, "@", len))) {
+				len -= p + 1 - mntfromname;
+				mntfromname = p + 1;
+			}
+			root_spec = strndup(mntfromname, len);
+		}
+		
+		rootfs = (si_item_t *)LI_ils_create("L4488sssss44", (unsigned long)si, CATEGORY_FS, 1, 0LL, 0LL, root_spec, root_path, rootfsinfo.f_fstypename, FSTAB_RW, FSTAB_RW, 0, 1);
+		free(root_spec);
+		} while (0);
+	libinfo_once_leave(&rootfs_once);
+	}
+#endif
 
 	return si_item_retain(rootfs);
 }
@@ -2485,6 +2537,7 @@ si_module_static_file(void)
 
 	static dispatch_once_t once;
 
+#if __BLOCKS__
 	dispatch_once(&once, ^{
 		si.name = strdup("file");
 		file_si_private_t *pp = calloc(1, sizeof(file_si_private_t));
@@ -2494,11 +2547,30 @@ si_module_static_file(void)
 			for (i = 0; i < VALIDATION_COUNT; i++) pp->notify_token[i] = -1;
 
 			/* hardwired for now, but we may want to make this configurable someday */
-			pp->validation_notify_mask = VALIDATION_MASK_HOSTS | VALIDATION_MASK_SERVICES | VALIDATION_MASK_PROTOCOLS;
+			pp->validation_notify_mask = VALIDATION_NOTIFY_MASK;
 		}
 
 		si.private = pp;
 	});
+#else
+	if (libinfo_once_enter(&once)) {
+	do {
+		si.name = strdup("file");
+		file_si_private_t *pp = calloc(1, sizeof(file_si_private_t));
+		if (pp != NULL)
+		{
+			int i;
+			for (i = 0; i < VALIDATION_COUNT; i++) pp->notify_token[i] = -1;
+
+			/* hardwired for now, but we may want to make this configurable someday */
+			pp->validation_notify_mask = VALIDATION_NOTIFY_MASK;
+		}
+
+		si.private = pp;
+		} while (0);
+	libinfo_once_leave(&once);
+	}
+#endif
 
 	return (si_mod_t *)&si;
 }
