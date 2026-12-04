@@ -1140,6 +1140,15 @@ si_async_launchpad(si_async_workunit_t *r)
 #endif
 }
 
+#if !__BLOCKS__
+static void *
+si_async_thread(void *arg)
+{
+	si_async_launchpad((si_async_workunit_t *)arg);
+	return NULL;
+}
+#endif
+
 LIBINFO_EXPORT
 mach_port_t
 si_async_call(struct si_mod_s *si, int call, const char *str1, const char *str2, const char *str3, uint32_t num1, uint32_t num2, uint32_t num3, uint32_t num4, void *callback, void *context)
@@ -1162,7 +1171,19 @@ si_async_call(struct si_mod_s *si, int call, const char *str1, const char *str2,
 #ifdef CALL_TRACE
 	fprintf(stderr, "** %s dispatching worklist item %p\n", __func__, req);
 #endif
+#if __BLOCKS__
 	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, DISPATCH_QUEUE_OVERCOMMIT), ^{ si_async_launchpad(req); });
+#else
+	{
+		// without Blocks and libdispatch the work runs on a thread of its own
+		pthread_t thread;
+		pthread_attr_t attr;
+		pthread_attr_init(&attr);
+		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+		if (pthread_create(&thread, &attr, si_async_thread, req) != 0) si_async_launchpad(req);
+		pthread_attr_destroy(&attr);
+	}
+#endif
 
 	return req->port;
 }

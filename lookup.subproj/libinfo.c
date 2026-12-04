@@ -21,6 +21,9 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include "libinfo_common.h"
 
 #include <stdlib.h>
@@ -661,6 +664,7 @@ _check_groups(const char *function, int32_t ngroups)
 	}
 
 	/* only log once per process */
+#if __BLOCKS__
 	dispatch_once(&once, ^(void) {
 		const char *proc_name = getprogname();
 		if (strcmp(proc_name, "id") != 0 && strcmp(proc_name, "smbd") != 0 && strcmp(proc_name, "rpcsvchost") != 0) {
@@ -682,6 +686,12 @@ _check_groups(const char *function, int32_t ngroups)
 		}
 #pragma clang diagnostic pop
 	});
+#else
+	// (the ppc slice has no ASL yet, a known gap: the single notice about group enumeration is not logged)
+	if (libinfo_once_enter(&once)) {
+		libinfo_once_leave(&once);
+	}
+#endif
 }
 #endif
 

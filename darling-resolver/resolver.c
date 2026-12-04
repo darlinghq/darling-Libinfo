@@ -16,6 +16,9 @@
  * License along with this library.
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include "../lookup.subproj/si_module.h"
 #include <dispatch/dispatch.h>
 #include <resolv.h>
@@ -386,9 +389,16 @@ si_mod_t *si_module_static_darling(void)
 
 	static dispatch_once_t once;
 
+#if __BLOCKS__
 	dispatch_once(&once, ^{
 		si.name = strdup("darling-resolver");
 	});
+#else
+	if (libinfo_once_enter(&once)) {
+		si.name = strdup("darling-resolver");
+		libinfo_once_leave(&once);
+	}
+#endif
 
 	return (si_mod_t*)&si;
 

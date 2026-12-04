@@ -21,6 +21,9 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include <stdlib.h>
 #include <paths.h>
 #include <stdarg.h>
@@ -937,6 +940,7 @@ si_module_static_search(void)
 
 	static dispatch_once_t once;
 
+#if __BLOCKS__
 	dispatch_once(&once, ^{
 		si.name = strdup("search");
 		search_si_private_t *pp = calloc(1, sizeof(search_si_private_t));
@@ -1001,6 +1005,75 @@ si_module_static_search(void)
 			}
 		}
 	});
+#else
+	if (libinfo_once_enter(&once)) {
+	do {
+		si.name = strdup("search");
+		search_si_private_t *pp = calloc(1, sizeof(search_si_private_t));
+		si.private = pp;
+
+		/*
+		 * Default search order:
+		 * 1) cache
+		 * 2) DirectoryService/OpenDirectory (where available)
+		 * 3) flat file
+		 * 4) mDNSResponder
+		 */
+
+		const char * const modules[] =
+		{
+			"default", // CATEGORY_DEFAULT
+			"cache",
+#ifdef MUSER_AVAILABLE
+			"muser",
+#endif
+#ifdef DS_AVAILABLE
+			"ds",
+#endif
+#ifdef DARLING
+			"darling-resolver",
+#else
+			"mdns",
+#endif
+			"file",
+		};
+
+		int count = sizeof(modules) / sizeof(char *);
+		if (si_module_config_modules_for_category(pp, CATEGORY_DEFAULT, count, modules) != 0)
+		{
+			free(si.name);
+			si.name = NULL;
+			free(pp);
+			si.private = NULL;
+			result = true;
+			break;
+		}
+
+		pp->cache = pp->search_list[CATEGORY_DEFAULT].module[0];
+
+		char *check = getenv("SYSINFO_CONF_ENABLE");
+		if ((check != NULL) && (!strcmp(check, "1")))
+		{
+			FILE *conf = fopen(_PATH_SI_CONF, "r");
+			errno = 0;
+			if (conf != NULL)
+			{
+				forever
+				{
+					char *line = _fsi_get_line(conf);
+					if (line == NULL) break;
+
+					si_module_config_parse_line(pp, line);
+					free(line);
+				}
+
+				fclose(conf);
+			}
+		}
+		} while (0);
+	libinfo_once_leave(&once);
+	}
+#endif
 
 	return (!result) ? &si : NULL;
 }

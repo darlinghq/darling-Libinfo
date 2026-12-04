@@ -20,6 +20,9 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#if !__BLOCKS__
+#include "../libinfo_ppc_once.h"
+#endif
 #include "libinfo_common.h"
 
 #include <stdlib.h>
@@ -110,6 +113,7 @@ _mbr_xpc_pipe(bool resetPipe)
 	static dispatch_once_t once;
 	xpc_pipe_t pipe = NULL;
 	
+#if __BLOCKS__
 	dispatch_once(&once, ^(void) {
 		char *xbs_disable;
 		
@@ -122,6 +126,23 @@ _mbr_xpc_pipe(bool resetPipe)
 		
 		pthread_atfork(_mbr_fork_prepare, _mbr_fork_parent, _mbr_fork_child);
 	});
+#else
+	if (libinfo_once_enter(&once)) {
+	do {
+		char *xbs_disable;
+		
+		/* if this is a build environment we ignore opendirectoryd */
+		xbs_disable = getenv("XBS_DISABLE_LIBINFO");
+		if (xbs_disable != NULL && strcmp(xbs_disable, "YES") == 0) {
+			_si_opendirectory_disabled = 1;
+			break;
+		}
+		
+		pthread_atfork(_mbr_fork_prepare, _mbr_fork_parent, _mbr_fork_child);
+		} while (0);
+	libinfo_once_leave(&once);
+	}
+#endif
 	
 	if (_si_opendirectory_disabled == 1) {
 		return NULL;
