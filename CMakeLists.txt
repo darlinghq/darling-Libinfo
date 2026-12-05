@@ -43,8 +43,8 @@ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_info.dylib")
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake): the lookup of users, groups and addresses without the
 # DirectoryService module (ds_module.c, needs opendirectoryd and Blocks) and the multi-user module (muser_module.c,
 # a post-10.5 module for the Linux multi-user lookup), without mDNS lookups (DS_AVAILABLE is not defined), without
-# membership.c (the mbr_* functions ask opendirectoryd over XPC) and configuration_profile.c (XPC); os_log and
-# os_unfair_lock are replaced by the headers of ppc-include
+# configuration_profile.c (XPC); membership.c is built without DS_AVAILABLE, which gives the mbr_* functions of a
+# system without a directory service (the local users and groups); os_log and os_unfair_lock are replaced by the headers of ppc-include
 set(libinfo_ppc_dirs ${CMAKE_CURRENT_SOURCE_DIR}/lookup.subproj ${CMAKE_CURRENT_SOURCE_DIR}/gen.subproj
 	${CMAKE_CURRENT_SOURCE_DIR}/membership.subproj ${CMAKE_CURRENT_SOURCE_DIR}/util.subproj)
 set(libinfo_ppc_sources "")
@@ -54,7 +54,7 @@ endforeach ()
 foreach (f ether_addr getifaddrs getifmaddrs if_indextoname if_nameindex if_nametoindex ip6opt map_v4v6 rthdr vars)
 	list(APPEND libinfo_ppc_sources gen.subproj/${f}.c)
 endforeach ()
-list(APPEND libinfo_ppc_sources util.subproj/hton.c dns.subproj/herror.c dns.subproj/res_comp.c dns.subproj/res_query.c darling-resolver/resolver.c)
+list(APPEND libinfo_ppc_sources membership.subproj/membership.c util.subproj/hton.c dns.subproj/herror.c dns.subproj/res_comp.c dns.subproj/res_query.c darling-resolver/resolver.c)
 add_circular(system_info FAT PPC PPC_STRICT
 	PPC_SOURCES ${libinfo_ppc_sources}
 	PPC_OPTIONS -DPRIVATE -UDS_AVAILABLE -I${CMAKE_CURRENT_SOURCE_DIR}/ppc-include -I${CMAKE_CURRENT_SOURCE_DIR} -I${CMAKE_CURRENT_SOURCE_DIR}/Libinfo -I${CMAKE_CURRENT_SOURCE_DIR}/lookup.subproj
