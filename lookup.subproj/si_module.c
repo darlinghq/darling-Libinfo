@@ -80,6 +80,7 @@ static si_async_workunit_t *si_async_worklist = NULL;
 
 si_mod_t *si_module_static_search(void);
 si_mod_t *si_module_static_cache(void);
+si_mod_t *si_module_static_cache_file(void);
 si_mod_t *si_module_static_file(void);
 #ifdef MUSER_AVAILABLE
 si_mod_t *si_module_static_muser(void);
@@ -90,6 +91,9 @@ si_mod_t *si_module_static_ds(void);
 si_mod_t *si_module_static_mdns(void);
 #ifdef DARLING
 si_mod_t *si_module_static_darling(void);
+#endif
+#ifdef DARWIN_DIRECTORY_AVAILABLE
+si_mod_t *si_module_static_darwin_directory(void);
 #endif
 
 static void *
@@ -187,6 +191,8 @@ si_module_with_name(const char *name)
 	{
 		{ "search", si_module_static_search, NULL },
 		{ "cache", si_module_static_cache, NULL },
+		/* only used for getpwuid(< SYSTEM_UID_LIMIT) */
+		{ "cache_file", si_module_static_cache_file, NULL },
 		{ "file", si_module_static_file, NULL },
 #ifdef MUSER_AVAILABLE
 		{ "muser", si_module_static_muser, NULL },
@@ -198,6 +204,9 @@ si_module_with_name(const char *name)
 		{ "darling-resolver", si_module_static_darling, NULL },
 #else
 		{ "mdns", si_module_static_mdns, NULL },
+#ifdef DARWIN_DIRECTORY_AVAILABLE
+		{ "darwin_directory", si_module_static_darwin_directory, NULL },
+#endif
 #endif
 		{ NULL, NULL },
 	};
@@ -513,6 +522,13 @@ si_item_match(si_item_t *item, int cat, const void *name, uint32_t num, int whic
 
 LIBINFO_EXPORT
 int
+si_module_allows_caching(si_mod_t *si)
+{
+	return si != NULL && si->vtable->sim_is_valid != NULL;
+}
+
+LIBINFO_EXPORT
+int
 si_item_is_valid(si_item_t *item)
 {
 	si_mod_t *si;
@@ -521,8 +537,7 @@ si_item_is_valid(si_item_t *item)
 
 	si = item->src;
 
-	if (si == NULL) return 0;
-	if (si->vtable->sim_is_valid == NULL) return 0;
+	if (!si_module_allows_caching(si)) return 0;
 
 	return si->vtable->sim_is_valid(si, item);
 }

@@ -2,7 +2,7 @@
 
 ## Upstream URL
 
-https://github.com/apple-oss-distributions/Libinfo/tree/Libinfo-542.40.3
+https://github.com/apple-oss-distributions/Libinfo/tree/Libinfo-600
 
 ## Updating Source
 
