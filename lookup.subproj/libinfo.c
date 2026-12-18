@@ -25,6 +25,7 @@
 #include "../libinfo_ppc_once.h"
 #endif
 #include "libinfo_common.h"
+#include "reentrant-storage.h"
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -3000,9 +3001,9 @@ getnameinfo_async_handle_reply(void *param)
 /* getpwXXX_r and getgrXXX_r */
 
 static int
-copy_user_r(struct passwd *in, struct passwd *out, char *buffer, int buflen)
+copy_user_r(struct passwd *in, struct passwd *out, char *buffer, size_t buflen)
 {
-	int hsize;
+	size_t hsize;
 	char *bp;
 
 	if (in == NULL) return -1;
@@ -3012,15 +3013,12 @@ copy_user_r(struct passwd *in, struct passwd *out, char *buffer, int buflen)
 
 	/* Calculate size of input */
 	hsize = 0;
-	if (in->pw_name != NULL) hsize += (strlen(in->pw_name) + 1);
-	if (in->pw_passwd != NULL) hsize += (strlen(in->pw_passwd) + 1);
-	if (in->pw_class != NULL) hsize += (strlen(in->pw_class) + 1);
-	if (in->pw_gecos != NULL) hsize += (strlen(in->pw_gecos) + 1);
-	if (in->pw_dir != NULL) hsize += (strlen(in->pw_dir) + 1);
-	if (in->pw_shell != NULL) hsize += (strlen(in->pw_shell) + 1);
-
-	/* Check buffer space */
-	if (hsize > buflen) return -1;
+	if (in->pw_name != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_name)) != 0) return -1;
+	if (in->pw_passwd != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_passwd)) != 0) return -1;
+	if (in->pw_class != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_class)) != 0) return -1;
+	if (in->pw_gecos != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_gecos)) != 0) return -1;
+	if (in->pw_dir != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_dir)) != 0) return -1;
+	if (in->pw_shell != NULL && si_storage_string(&hsize, buflen, strlen(in->pw_shell)) != 0) return -1;
 
 	/* Copy result into caller's struct passwd, using buffer for memory */
 	bp = buffer;
@@ -3091,82 +3089,63 @@ copy_user_r(struct passwd *in, struct passwd *out, char *buffer, int buflen)
 }
 
 static int
-copy_group_r(struct group *in, struct group *out, char *buffer, int buflen)
+copy_group_r(struct group *in, struct group *out, char *buffer, size_t buflen)
 {
-	int i, len, hsize;
-	unsigned long addr;
-	char *bp, *ap;
+	size_t count = 0, used = 0, vector_size, padding;
+	char *bp;
+	char **members;
 
-	if (in == NULL) return -1;
-	if (out == NULL) return -1;
+	if (in == NULL || out == NULL || buffer == NULL) return -1;
 
-	if (buffer == NULL) buflen = 0;
-
-	/* Calculate size of input */
-	hsize = 0;
-	if (in->gr_name != NULL) hsize += (strlen(in->gr_name) + 1);
-	if (in->gr_passwd != NULL) hsize += (strlen(in->gr_passwd) + 1);
-
-	/* NULL pointer at end of list */
-	hsize += sizeof(char *);
-
-	len = 0;
 	if (in->gr_mem != NULL)
 	{
-		for (len = 0; in->gr_mem[len] != NULL; len++)
+		while (in->gr_mem[count] != NULL)
 		{
-			hsize += sizeof(char *);
-			hsize += (strlen(in->gr_mem[len]) + 1);
+			if (count == SIZE_MAX - 1) return -1;
+			count++;
 		}
 	}
+	if (si_storage_vector(count, &vector_size) != 0) return -1;
+	padding = si_storage_pointer_padding(buffer);
+	if (si_storage_reserve(&used, buflen, padding) != 0 ||
+		si_storage_reserve(&used, buflen, vector_size) != 0) return -1;
+	if (in->gr_name != NULL && si_storage_string(&used, buflen, strlen(in->gr_name)) != 0) return -1;
+	if (in->gr_passwd != NULL && si_storage_string(&used, buflen, strlen(in->gr_passwd)) != 0) return -1;
+	for (size_t i = 0; i < count; i++)
+		if (si_storage_string(&used, buflen, strlen(in->gr_mem[i])) != 0) return -1;
 
-	/* Check buffer space */
-	if (hsize > buflen) return -1;
-
-	/* Copy result into caller's struct group, using buffer for memory */
-	bp = buffer;
-
+	/* Plan the complete result before copying. A char buffer need not have
+	 * pointer alignment; the public gr_mem vector does. Keep the vector first
+	 * so variable-length strings cannot disturb its alignment.
+	 */
+	members = (char **)(buffer + padding);
+	bp = buffer + padding + vector_size;
+	out->gr_gid = in->gr_gid;
 	out->gr_name = NULL;
 	if (in->gr_name != NULL)
 	{
+		size_t length = strlen(in->gr_name) + 1;
 		out->gr_name = bp;
-		hsize = strlen(in->gr_name) + 1;
-		memmove(bp, in->gr_name, hsize);
-		bp += hsize;
+		memmove(bp, in->gr_name, length);
+		bp += length;
 	}
-
 	out->gr_passwd = NULL;
 	if (in->gr_passwd != NULL)
 	{
+		size_t length = strlen(in->gr_passwd) + 1;
 		out->gr_passwd = bp;
-		hsize = strlen(in->gr_passwd) + 1;
-		memmove(bp, in->gr_passwd, hsize);
-		bp += hsize;
+		memmove(bp, in->gr_passwd, length);
+		bp += length;
 	}
-
-	out->gr_gid = in->gr_gid;
-
-	out->gr_mem = NULL;
-	ap = bp + ((len + 1) * sizeof(char *));
-
-	if (in->gr_mem != NULL)
+	for (size_t i = 0; i < count; i++)
 	{
-		out->gr_mem = (char **)bp;
-		for (i = 0; i < len; i++)
-		{
-			addr = (unsigned long)ap;
-			memmove(bp, &addr, sizeof(unsigned long));
-			bp += sizeof(unsigned long);
-
-			hsize = strlen(in->gr_mem[i]) + 1;
-			memmove(ap, in->gr_mem[i], hsize);
-			ap += hsize;
-		}
+		size_t length = strlen(in->gr_mem[i]) + 1;
+		members[i] = bp;
+		memmove(bp, in->gr_mem[i], length);
+		bp += length;
 	}
-
-	memset(bp, 0, sizeof(unsigned long));
-	bp = ap;
-
+	members[count] = NULL;
+	out->gr_mem = in->gr_mem != NULL ? members : NULL;
 	return 0;
 }
 
