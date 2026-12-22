@@ -11,4 +11,9 @@
 #define LIBINFO_EXPORT
 #endif
 
+#if defined(DARLING)
+// Darling's libxpc has no such pipe flag
+#define XPC_PIPE_PROPAGATE_QOS 0
+#endif
+
 #endif // __LIBINFO_COMMON_H__
