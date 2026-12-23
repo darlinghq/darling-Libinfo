@@ -23,7 +23,11 @@
 
 #include "libinfo_common.h"
 
+#if defined(__ppc__) /* os_log is post-10.5 */
+#include "../ppc-include/os/log.h"
+#else
 #include <os/log.h>
+#endif
 #include <os/overflow.h>
 #include <stdarg.h>
 #include <stdio.h>
