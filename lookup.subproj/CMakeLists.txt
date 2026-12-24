@@ -15,6 +15,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fblocks")
 set(info-lookup_sources
 	cache_module.c
 	ds_module.c
+	../Libinfo/od_debug.c
 	file_module.c
 	getnameinfo_link.c
 	ils.c
