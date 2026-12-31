@@ -987,11 +987,12 @@ si_module_static_search(void)
 			"ds",
 #endif
 #ifdef DARLING
+			"file",
 			"darling-resolver",
 #else
 			"mdns",
-#endif
 			"file",
+#endif
 		};
 
 		int count = sizeof(modules) / sizeof(char *);
@@ -1053,11 +1054,12 @@ si_module_static_search(void)
 			"ds",
 #endif
 #ifdef DARLING
+			"file",
 			"darling-resolver",
 #else
 			"mdns",
-#endif
 			"file",
+#endif
 		};
 
 		int count = sizeof(modules) / sizeof(char *);

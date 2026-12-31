@@ -127,67 +127,62 @@ static si_item_t *
 dr_hostbyaddr(si_mod_t *si, const void *addr, int af, const char *interface, uint32_t *err)
 {
 	char ptr[100];
+	char name[NS_MAXDNAME];
 	unsigned char buf[4096];
-	int l, i;
+	const unsigned char *ip = addr;
+	void *addresses[2] = { (void *)addr, NULL };
 	ns_msg msg;
 	ns_rr rr;
-	char** name_ptrs;
+	int len, i, address_length, category;
+	uint64_t ttl_end;
 
 	if (af == AF_INET)
 	{
-		const unsigned char* ip = (const unsigned char*) addr;
-		sprintf(ptr, "%d.%d.%d.%d.in-addr.arpa", ip[3], ip[2], ip[1], ip[0]);
+		snprintf(ptr, sizeof(ptr), "%u.%u.%u.%u.in-addr.arpa", ip[3], ip[2], ip[1], ip[0]);
+		address_length = sizeof(struct in_addr);
+		category = CATEGORY_HOST_IPV4;
 	}
 	else if (af == AF_INET6)
 	{
-		if (memcmp(addr, "\0\0\0\0\0\0\0\0\0\0\xff\xff", 12) == 0)
+		struct in6_addr ip6;
+		memcpy(&ip6, addr, sizeof(ip6));
+		if (IN6_IS_ADDR_V4MAPPED(&ip6))
 		{
-			// This is a mapped IPv4 address
-			const unsigned char* ip = ((const unsigned char*) addr) + 12;
-			sprintf(ptr, "%d.%d.%d.%d.in-addr.arpa", ip[3], ip[2], ip[1], ip[0]);
+			snprintf(ptr, sizeof(ptr), "%u.%u.%u.%u.in-addr.arpa", ip[15], ip[14], ip[13], ip[12]);
 		}
 		else
 		{
-			const unsigned char* ip = (const unsigned char*) addr;
-			const char* dig = "0123456789abcdef";
-			int i;
+			const char *hex = "0123456789abcdef";
 
+			/* The reverse zone starts with the least significant nibble. */
 			for (i = 0; i < 16; i++)
 			{
-				ptr[i*4] = dig[ip[i] & 0xf];
-				ptr[i*4+1] = '.';
-				ptr[i*4+2] = dig[ip[i] >> 4];
-				ptr[i*4+3] = '.';
+				unsigned char byte = ip[15 - i];
+				ptr[i * 4] = hex[byte & 0xf];
+				ptr[i * 4 + 1] = '.';
+				ptr[i * 4 + 2] = hex[byte >> 4];
+				ptr[i * 4 + 3] = '.';
 			}
 			strcpy(&ptr[64], "ip6.arpa");
 		}
+		address_length = sizeof(struct in6_addr);
+		category = CATEGORY_HOST_IPV6;
 	}
-	else
-		return NULL;
+	else return NULL;
 
-	l = dr_query(ptr, ns_c_in, ns_t_ptr, buf, sizeof(buf));
-	if (l < 0)
-		return NULL;
+	len = dr_query(ptr, ns_c_in, ns_t_ptr, buf, sizeof(buf));
+	if ((len < 0) || (len > (int)sizeof(buf)) || (ns_initparse(buf, len, &msg) < 0)) return NULL;
 
-	ns_initparse(buf, l, &msg);
-	l = ns_msg_count(msg, ns_s_an);
-
-	name_ptrs = (char**) __builtin_alloca((l+1) * sizeof(char*));
-	name_ptrs[l] = NULL;
-
-	for (i = 0; i < l; i++)
+	for (i = 0; i < ns_msg_count(msg, ns_s_an); i++)
 	{
-		const unsigned char* data;
-		int type;
+		if (ns_parserr(&msg, ns_s_an, i, &rr) < 0) return NULL;
+		if ((ns_rr_type(rr) != ns_t_ptr) || (ns_rr_class(rr) != ns_c_in)) continue;
+		int expanded = dn_expand(buf, ns_msg_end(msg), ns_rr_rdata(rr), name, sizeof(name));
+		if ((expanded < 0) || (expanded != ns_rr_rdlen(rr)) || (name[0] == '\0')) return NULL;
 
-		ns_parserr(&msg, ns_s_an, i, &rr);
-		data = ns_rr_rdata(rr);
-		type = ns_rr_type(rr);
-
-		if (type == ns_t_ptr)
-		{
-			// TODO	
-		}
+		ttl_end = time(NULL) + ns_rr_ttl(rr);
+		return (si_item_t *)LI_ils_create((af == AF_INET) ? "L4488s*44a" : "L4488s*44c",
+				(unsigned long)si, category, 1, ttl_end, (uint64_t)0, name, NULL, af, address_length, addresses);
 	}
 
 	return NULL;
