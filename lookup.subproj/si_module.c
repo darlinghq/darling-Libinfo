@@ -40,15 +40,6 @@
 #define PLUGIN_DIR_PATH "/usr/lib/info"
 #define PLUGIN_BUNDLE_SUFFIX "so"
 
-#define WORKUNIT_CANCELLED     0x00000001
-#define WORKUNIT_RETURNS_LIST  0x00000002
-
-#ifdef __BIG_ENDIAN__
-#define WORKUNIT_CANCELLED_BIT_ADDRESS 31
-#else
-#define WORKUNIT_CANCELLED_BIT_ADDRESS 7
-#endif
-
 typedef struct si_async_workunit_s
 {
 	si_mod_t *si;
@@ -62,7 +53,9 @@ typedef struct si_async_workunit_s
 	uint32_t num4;
 	uint32_t err;
 	/* async support below */
-	uint32_t flags;
+	int returns_list;
+	int cancelled;
+	int ready;
 	int32_t refcount;
 	void *callback;
 	void *context;
@@ -927,33 +920,27 @@ si_async_worklist_add_unit(si_async_workunit_t *r)
 	pthread_mutex_unlock(&module_mutex);
 }
 
-static void
-si_async_worklist_remove_unit(si_async_workunit_t *r)
+/* Claim the consumer's reference before running a callback. */
+static si_async_workunit_t *
+si_async_worklist_take_unit(mach_port_t port, const mach_msg_header_t *msg)
 {
-	si_async_workunit_t *x;
+	si_async_workunit_t **entry, *r;
 
 	pthread_mutex_lock(&module_mutex);
-	if (si_async_worklist == r)
+	for (entry = &si_async_worklist; *entry != NULL; entry = &(*entry)->next)
 	{
-		si_async_worklist = r->next;
+		if ((*entry)->port == port) break;
 	}
-	else
+
+	r = *entry;
+	if ((r != NULL) && ((msg == NULL) || (r->ready && (msg->msgh_id == (mach_msg_id_t)r->call))))
 	{
-		for (x = si_async_worklist; (x != NULL) && (x->next != r); x = x->next) {;}
-		if (x != NULL) x->next = r->next;
+		*entry = r->next;
+		r->cancelled = (msg == NULL);
 	}
+	else r = NULL;
+
 	pthread_mutex_unlock(&module_mutex);
-}
-
-static si_async_workunit_t*
-si_async_worklist_find_unit(mach_port_t p)
-{
-	si_async_workunit_t *r;
-
-	pthread_mutex_lock(&module_mutex);
-	for (r = si_async_worklist; (r != NULL) && (r->port != p); r = r->next) {;}
-	pthread_mutex_unlock(&module_mutex);
-
 	return r;
 }
 
@@ -1031,7 +1018,7 @@ si_async_workunit_create(si_mod_t *si, int call, const char *str1, const char *s
 		return NULL;
 	}
 
-	r->si = si;
+	r->si = si_module_retain(si);
 	r->call = call;
 	r->str1 = s1;
 	r->str2 = s2;
@@ -1042,8 +1029,7 @@ si_async_workunit_create(si_mod_t *si, int call, const char *str1, const char *s
 	r->num4 = num4;
 
 	r->refcount = 2;
-	r->flags = 0;
-	if (si_call_returns_list(call)) r->flags |= WORKUNIT_RETURNS_LIST;
+	r->returns_list = si_call_returns_list(call);
 
 	r->callback = callback;
 	r->context = context;
@@ -1066,8 +1052,6 @@ si_async_workunit_release(si_async_workunit_t *r)
 	fprintf(stderr, "** %s freeing worklist item %p\n", __func__, r);
 #endif
 
-	si_async_worklist_remove_unit(r);
-
 	if (r->resitem != NULL) si_item_release(r->resitem);
 	if (r->reslist != NULL) si_list_release(r->reslist);
 
@@ -1081,78 +1065,49 @@ si_async_workunit_release(si_async_workunit_t *r)
 	/* release receive right */
 	mach_port_mod_refs(mach_task_self(), r->port, MACH_PORT_RIGHT_RECEIVE, -1);
 
+	si_module_release(r->si);
 	free(r);
 }
 
 static void
 si_async_launchpad(si_async_workunit_t *r)
 {
+	int cancelled;
 	kern_return_t status;
 	mach_msg_empty_send_t msg;
 
-#ifdef CALL_TRACE
-	fprintf(stderr, "** %s starting worklist item %p\n", __func__, r);
-#endif
-
-	if (r->flags & WORKUNIT_CANCELLED)
+	pthread_mutex_lock(&module_mutex);
+	cancelled = r->cancelled;
+	pthread_mutex_unlock(&module_mutex);
+	if (!cancelled)
 	{
-		si_async_workunit_release(r);
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s worklist item %p was cancelled early\n", __func__, r);
-#endif
-		return;
-	}
+		if (r->returns_list) r->reslist = si_list_call(r->si, r->call, r->str1, r->str2, r->str3, r->num1, r->num2, r->num3, r->num4, &(r->err));
+		else r->resitem = si_item_call(r->si, r->call, r->str1, r->str2, r->str3, r->num1, r->num2, &(r->err));
 
-	if (r->flags & WORKUNIT_RETURNS_LIST) r->reslist = si_list_call(r->si, r->call, r->str1, r->str2, r->str3, r->num1, r->num2, r->num3, r->num4, &(r->err));
-	else r->resitem = si_item_call(r->si, r->call, r->str1, r->str2, r->str3, r->num1, r->num2, &(r->err));
+		/* Publish the results before the receiver can claim them. */
+		pthread_mutex_lock(&module_mutex);
+		cancelled = r->cancelled;
+		r->ready = !cancelled;
+		pthread_mutex_unlock(&module_mutex);
 
-	/*
-	 * Test and set the cancelled flag.
-	 * If it was set, then this work item was cancelled.
-	 * Otherwise, setting it here prevents si_async_cancel from cancelling:
-	 * too late to cancel now!
-	 */
-	if (OSAtomicTestAndSetBarrier(WORKUNIT_CANCELLED_BIT_ADDRESS, &(r->flags)) == 1)
-	{
-		si_async_workunit_release(r);
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s worklist item %p was cancelled in flight\n", __func__, r);
-#endif
-		return;
-	}
-#ifdef CALL_TRACE
-	else fprintf(stderr, "** %s worklist item %p flags are now 0x%08x\n", __func__, r, r->flags);
-#endif
+		if (!cancelled)
+		{
+			memset(&msg, 0, sizeof(msg));
+			msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+			msg.header.msgh_remote_port = r->send;
+			r->send = MACH_PORT_NULL;
+			msg.header.msgh_size = sizeof(msg);
+			msg.header.msgh_id = r->call;
 
-	memset(&msg, 0, sizeof(mach_msg_empty_send_t));
-
-	msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSGH_BITS_ZERO);
-	msg.header.msgh_remote_port = r->send;
-	r->send = MACH_PORT_NULL;
-	msg.header.msgh_local_port = MACH_PORT_NULL;
-	msg.header.msgh_size = sizeof(mach_msg_empty_send_t);
-	msg.header.msgh_id = r->call;
-
-	status = mach_msg(&(msg.header), MACH_SEND_MSG, msg.header.msgh_size, 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-	if ((status == MACH_SEND_INVALID_DEST) || (status == MACH_SEND_TIMED_OUT))
-	{
-		/* receiver failed - clean up to avoid a port leak */
-		mach_msg_destroy(&(msg.header));
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s mach message send failed for worklist item %p\n", __func__, r);
-#endif
+			status = mach_msg(&msg.header, MACH_SEND_MSG, msg.header.msgh_size, 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+			if ((status == MACH_SEND_INVALID_DEST) || (status == MACH_SEND_TIMED_OUT))
+			{
+				mach_msg_destroy(&msg.header);
+			}
+		}
 	}
 
 	si_async_workunit_release(r);
-
-	/*
-	 * The client is now responsible for calling si_async_handle_reply,
-	 * which will invoke the client's callback and then release the workunit.
-	 */
-
-#ifdef CALL_TRACE
-	fprintf(stderr, "** %s completed async worklist item %p\n", __func__, r);
-#endif
 }
 
 #if !__BLOCKS__
@@ -1169,6 +1124,7 @@ mach_port_t
 si_async_call(struct si_mod_s *si, int call, const char *str1, const char *str2, const char *str3, uint32_t num1, uint32_t num2, uint32_t num3, uint32_t num4, void *callback, void *context)
 {
 	si_async_workunit_t *req;
+	mach_port_t port;
 
 	if (si == NULL) return MACH_PORT_NULL;
 	if (callback == NULL) return MACH_PORT_NULL;
@@ -1181,6 +1137,7 @@ si_async_call(struct si_mod_s *si, int call, const char *str1, const char *str2,
 
 	req = si_async_workunit_create(si, call, str1, str2, str3, num1, num2, num3, num4, callback, context);
 	if (req == NULL) return MACH_PORT_NULL;
+	port = req->port;
 
 	/* queue the work on the global low-priority dispatch queue */
 #ifdef CALL_TRACE
@@ -1193,14 +1150,24 @@ si_async_call(struct si_mod_s *si, int call, const char *str1, const char *str2,
 		// without Blocks and libdispatch the work runs on a thread of its own
 		pthread_t thread;
 		pthread_attr_t attr;
-		pthread_attr_init(&attr);
-		pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-		if (pthread_create(&thread, &attr, si_async_thread, req) != 0) si_async_launchpad(req);
-		pthread_attr_destroy(&attr);
+		int error = pthread_attr_init(&attr);
+		if (error == 0)
+		{
+			error = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+			if (error == 0) error = pthread_create(&thread, &attr, si_async_thread, req);
+			pthread_attr_destroy(&attr);
+		}
+		if ((error != 0) && (call == SI_CALL_NAMEINFO))
+		{
+			si_async_workunit_release(si_async_worklist_take_unit(port, NULL));
+			si_async_workunit_release(req);
+			return MACH_PORT_NULL;
+		}
+		if (error != 0) si_async_launchpad(req);
 	}
 #endif
 
-	return req->port;
+	return port;
 }
 
 LIBINFO_EXPORT
@@ -1209,36 +1176,11 @@ si_async_cancel(mach_port_t p)
 {
 	si_async_workunit_t *r;
 
-	r = si_async_worklist_find_unit(p);
-	if (r == NULL)
-	{
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s can't find worklist item\n", __func__);
-#endif
-		return;
-	}
+	r = si_async_worklist_take_unit(p, NULL);
+	if (r == NULL) return;
 
-	/*
-	 * Test and set the WORKUNIT_CANCELLED flag.
-	 * If it was already set, this work item has been executed - too late to really cancel.
-	 */
-	if (OSAtomicTestAndSetBarrier(WORKUNIT_CANCELLED_BIT_ADDRESS, &(r->flags)) == 1)
-	{
-		/* already executed */
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s worklist item %p has executed\n", __func__, r);
-#endif
-	}
-
-#ifdef CALL_TRACE
-	fprintf(stderr, "** %s calling worklist item %p callback SI_STATUS_CALL_CANCELLED\n", __func__, r);
-#endif
-
-	if (r->callback != NULL)
-	{
-		if (r->flags & WORKUNIT_RETURNS_LIST) ((list_async_callback)(r->callback))(NULL, SI_STATUS_CALL_CANCELLED, r->context);
-		else ((item_async_callback)(r->callback))(NULL, SI_STATUS_CALL_CANCELLED, r->context);
-	}
+	if (r->returns_list) ((list_async_callback)(r->callback))(NULL, SI_STATUS_CALL_CANCELLED, r->context);
+	else ((item_async_callback)(r->callback))(NULL, SI_STATUS_CALL_CANCELLED, r->context);
 
 	si_async_workunit_release(r);
 }
@@ -1248,43 +1190,18 @@ void
 si_async_handle_reply(mach_msg_header_t *msg)
 {
 	si_async_workunit_t *r;
-	mach_port_t reply = msg->msgh_local_port;
 
-	r = si_async_worklist_find_unit(reply);
-	if (r == NULL)
-	{
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s can't find worklist item\n", __func__);
-#endif
-		return;
-	}
+	if ((msg == NULL) || (msg->msgh_size != sizeof(mach_msg_empty_send_t)) ||
+	    MACH_MSGH_BITS_IS_COMPLEX(msg->msgh_bits)) return;
 
-#ifdef CALL_TRACE
-	fprintf(stderr, "** %s worklist item %p flags are 0x%08x\n", __func__, r, r->flags);
-#endif
-	if ((r->flags & WORKUNIT_CANCELLED) == 0)
-	{
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s workunit thread is still active\n", __func__);
-#endif
-		return;
-	}
+	r = si_async_worklist_take_unit(msg->msgh_local_port, msg);
+	if (r == NULL) return;
 
-	if (r->callback != NULL)
-	{
-		if (r->flags & WORKUNIT_RETURNS_LIST) ((list_async_callback)(r->callback))(r->reslist, r->err, r->context);
-		else ((item_async_callback)(r->callback))(r->resitem, r->err, r->context);
+	if (r->returns_list) ((list_async_callback)(r->callback))(r->reslist, r->err, r->context);
+	else ((item_async_callback)(r->callback))(r->resitem, r->err, r->context);
 
-		r->reslist = NULL;
-		r->resitem = NULL;
-	}
-	else
-	{
-#ifdef CALL_TRACE
-		fprintf(stderr, "** %s workunit has no callback\n", __func__);
-#endif
-	}
-
+	r->reslist = NULL;
+	r->resitem = NULL;
 	si_async_workunit_release(r);
 }
 

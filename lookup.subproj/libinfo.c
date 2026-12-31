@@ -22,6 +22,7 @@
  */
 
 #if !__BLOCKS__
+#include <stddef.h>
 #include "../libinfo_ppc_once.h"
 #endif
 #include "libinfo_common.h"
@@ -2938,31 +2939,85 @@ si_libinfo_nameinfo_callback(si_item_t *item, uint32_t status, void *ctx)
 		return;
 	}
 
+	node = NULL;
+	serv = NULL;
 	if (status != SI_STATUS_NO_ERROR)
 	{
 		if (status <= SI_STATUS_EAI_PLUS_100) status = EAI_FAIL;
 		else if (status >= SI_STATUS_ERRNO_PLUS_200) status = EAI_FAIL;
 		else status = status - SI_STATUS_EAI_PLUS_100;
 	}
-
-	if (item == NULL)
+	else if (item == NULL) status = EAI_NONAME;
+	else
 	{
-		((si_nameinfo_async_callback)(sictx->orig_callback))(status, NULL, NULL, sictx->orig_context);
-		free(sictx);
-		return;
+		ni = (si_nameinfo_t *)((uintptr_t)item + sizeof(si_item_t));
+		if (ni->ni_node == NULL) status = EAI_NONAME;
+		else
+		{
+			node = strdup(ni->ni_node);
+			if (ni->ni_serv != NULL) serv = strdup(ni->ni_serv);
+			if ((node == NULL) || ((ni->ni_serv != NULL) && (serv == NULL))) status = EAI_MEMORY;
+		}
 	}
+	si_item_release(item);
 
-	LI_set_thread_item(CATEGORY_NAMEINFO, item);
-
-	node = NULL;
-	serv = NULL;
-
-	ni = (si_nameinfo_t *)((uintptr_t)item + sizeof(si_item_t));
-	if (ni->ni_node != NULL) node = strdup(ni->ni_node);
-	if (ni->ni_serv != NULL) serv = strdup(ni->ni_serv);
+	if (status != 0)
+	{
+		free(node);
+		free(serv);
+		node = NULL;
+		serv = NULL;
+	}
 
 	((si_nameinfo_async_callback)(sictx->orig_callback))(status, node, serv, sictx->orig_context);
 	free(sictx);
+}
+
+static int
+nameinfo_async_check_address(const struct sockaddr *sa, size_t len)
+{
+	size_t expected;
+
+	/* GUESS: use EAI_FAIL for an invalid sockaddr length. */
+	if ((sa == NULL) || (len < offsetof(struct sockaddr, sa_data))) return EAI_FAIL;
+
+	switch (sa->sa_family)
+	{
+		case AF_INET: expected = sizeof(struct sockaddr_in); break;
+		case AF_INET6: expected = sizeof(struct sockaddr_in6); break;
+		default: return EAI_FAMILY;
+	}
+
+	if ((len != expected) || ((sa->sa_len != 0) && (sa->sa_len != expected))) return EAI_FAIL;
+	return 0;
+}
+
+static int32_t
+nameinfo_interface_async_start(mach_port_t *p, const struct sockaddr *sa, size_t len, int flags, const char *interface, si_nameinfo_async_callback callback, void *context)
+{
+	si_context_t *sictx;
+	int status;
+
+	if (p == NULL) return EAI_SYSTEM;
+	*p = MACH_PORT_NULL;
+	status = nameinfo_async_check_address(sa, len);
+	if (status != 0) return status;
+
+	sictx = (si_context_t *)calloc(1, sizeof(si_context_t));
+	if (sictx == NULL) return EAI_MEMORY;
+
+	sictx->orig_callback = callback;
+	sictx->orig_context = context;
+	sictx->cat = CATEGORY_NAMEINFO;
+
+	/* Copy the sockaddr with its explicit length. */
+	*p = si_async_call(si_search(), SI_CALL_NAMEINFO, (const char *)sa, NULL, interface, flags, 0, len, 0, (void *)si_libinfo_nameinfo_callback, sictx);
+	if (*p == MACH_PORT_NULL)
+	{
+		free(sictx);
+		return EAI_SYSTEM;
+	}
+	return 0;
 }
 
 /* SPI */
@@ -2970,24 +3025,10 @@ LIBINFO_EXPORT
 mach_port_t
 _getnameinfo_interface_async_call(const struct sockaddr *sa, size_t len, int flags, const char *interface, si_nameinfo_async_callback callback, void *context)
 {
-	si_context_t *sictx;
-	uint32_t salen;
+	mach_port_t port;
 
-#ifdef CALL_TRACE
-	fprintf(stderr, ">> %s\n", __func__);
-#endif
-
-	sictx = (si_context_t *)calloc(1, sizeof(si_context_t));
-	if (sictx == NULL) return MACH_PORT_NULL;
-
-	sictx->orig_callback = callback;
-	sictx->orig_context = context;
-	sictx->cat = CATEGORY_ADDRINFO;
-	sictx->key_offset = 0;
-
-	/* sa is not a C string - pass length in num3 */
-	salen = len;
-	return si_async_call(si_search(), SI_CALL_NAMEINFO, (const char *)sa, NULL, interface, flags, 0, salen, 0, (void *)si_libinfo_nameinfo_callback, sictx);
+	nameinfo_interface_async_start(&port, sa, len, flags, interface, callback, context);
+	return port;
 }
 
 mach_port_t
@@ -3000,11 +3041,7 @@ LIBINFO_EXPORT
 int32_t
 getnameinfo_async_start(mach_port_t *p, const struct sockaddr *sa, size_t salen, int flags, si_nameinfo_async_callback callback, void *context)
 {
-	if (p == NULL) return EAI_SYSTEM;
-	*p = getnameinfo_async_call(sa, salen, flags, callback, context);
-
-	if (*p == MACH_PORT_NULL) return EAI_SYSTEM;
-	return 0;
+	return nameinfo_interface_async_start(p, sa, salen, flags, NULL, callback, context);
 }
 
 LIBINFO_EXPORT
