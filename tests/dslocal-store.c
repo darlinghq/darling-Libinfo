@@ -319,6 +319,8 @@ test_node(void)
 	CHECK(in_groups(&paths, "service", 12, "12 398 600 602"));
 	CHECK(in_groups(&paths, "alice", 20, "20 398 601 603"));
 	CHECK(in_groups(&paths, "nobody-here", 99, "99"));
+	put("node/groups/zall.plist", HEAD ONE("name", "zall") ONE("gid", "604") ONE("nestedgroups", "ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000003D") TAIL);
+	CHECK(in_groups(&paths, "nobody-here", 99, "99 604"));
 
 	/* the stamp of a cached record: none while it is fresh, and another one after a change */
 	dslocal_stamp(&paths, DSLOCAL_USER, "_service", &a, &b);

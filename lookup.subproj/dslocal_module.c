@@ -15,7 +15,7 @@
 #include "dslocal_store.h"
 #include "dslocal_module.h"
 
-static const dslocal_paths_t paths = { DSLOCAL_NODE_PATH, _PATH_PASSWD, _PATH_GROUP };
+const dslocal_paths_t dslocal_module_paths = { DSLOCAL_NODE_PATH, _PATH_PASSWD, _PATH_GROUP };
 
 static const char *
 value_or(char **values, const char *fallback)
@@ -33,7 +33,7 @@ make_item(si_mod_t *si, dslocal_kind_t kind, dslocal_record_t *record)
 
 	if (record == NULL) return NULL;
 
-	dslocal_stamp(&paths, kind, record->names[0], &a, &b);
+	dslocal_stamp(&dslocal_module_paths, kind, record->names[0], &a, &b);
 
 	/* The cache would hand out the item for its number too. */
 	if (record->id_is_shadowed) a = 0;
@@ -57,7 +57,7 @@ make_item(si_mod_t *si, dslocal_kind_t kind, dslocal_record_t *record)
 static si_list_t *
 make_list(si_mod_t *si, dslocal_kind_t kind)
 {
-	dslocal_record_t *record = dslocal_find_all(&paths, kind), *next;
+	dslocal_record_t *record = dslocal_find_all(&dslocal_module_paths, kind), *next;
 	si_list_t *list = NULL;
 	si_item_t *item;
 
@@ -87,12 +87,12 @@ dslocal_is_valid(si_mod_t *si, si_item_t *item)
 	if (item->type == CATEGORY_USER)
 	{
 		name = ((const struct passwd *)entry)->pw_name;
-		dslocal_stamp(&paths, DSLOCAL_USER, name, &a, &b);
+		dslocal_stamp(&dslocal_module_paths, DSLOCAL_USER, name, &a, &b);
 	}
 	else if (item->type == CATEGORY_GROUP)
 	{
 		name = ((const struct group *)entry)->gr_name;
-		dslocal_stamp(&paths, DSLOCAL_GROUP, name, &a, &b);
+		dslocal_stamp(&dslocal_module_paths, DSLOCAL_GROUP, name, &a, &b);
 	}
 	else
 	{
@@ -105,19 +105,19 @@ dslocal_is_valid(si_mod_t *si, si_item_t *item)
 static si_item_t *
 dslocal_user_byname(si_mod_t *si, const char *name)
 {
-	return make_item(si, DSLOCAL_USER, dslocal_find_name(&paths, DSLOCAL_USER, name));
+	return make_item(si, DSLOCAL_USER, dslocal_find_name(&dslocal_module_paths, DSLOCAL_USER, name));
 }
 
 static si_item_t *
 dslocal_user_byuid(si_mod_t *si, uid_t uid)
 {
-	return make_item(si, DSLOCAL_USER, dslocal_find_id(&paths, DSLOCAL_USER, (uint32_t)uid));
+	return make_item(si, DSLOCAL_USER, dslocal_find_id(&dslocal_module_paths, DSLOCAL_USER, (uint32_t)uid));
 }
 
 static si_item_t *
 dslocal_user_byuuid(si_mod_t *si, uuid_t uuid)
 {
-	return make_item(si, DSLOCAL_USER, dslocal_find_uuid(&paths, DSLOCAL_USER, uuid));
+	return make_item(si, DSLOCAL_USER, dslocal_find_uuid(&dslocal_module_paths, DSLOCAL_USER, uuid));
 }
 
 static si_list_t *
@@ -129,19 +129,19 @@ dslocal_user_all(si_mod_t *si)
 static si_item_t *
 dslocal_group_byname(si_mod_t *si, const char *name)
 {
-	return make_item(si, DSLOCAL_GROUP, dslocal_find_name(&paths, DSLOCAL_GROUP, name));
+	return make_item(si, DSLOCAL_GROUP, dslocal_find_name(&dslocal_module_paths, DSLOCAL_GROUP, name));
 }
 
 static si_item_t *
 dslocal_group_bygid(si_mod_t *si, gid_t gid)
 {
-	return make_item(si, DSLOCAL_GROUP, dslocal_find_id(&paths, DSLOCAL_GROUP, (uint32_t)gid));
+	return make_item(si, DSLOCAL_GROUP, dslocal_find_id(&dslocal_module_paths, DSLOCAL_GROUP, (uint32_t)gid));
 }
 
 static si_item_t *
 dslocal_group_byuuid(si_mod_t *si, uuid_t uuid)
 {
-	return make_item(si, DSLOCAL_GROUP, dslocal_find_uuid(&paths, DSLOCAL_GROUP, uuid));
+	return make_item(si, DSLOCAL_GROUP, dslocal_find_uuid(&dslocal_module_paths, DSLOCAL_GROUP, uuid));
 }
 
 static si_list_t *
@@ -162,7 +162,7 @@ dslocal_module_add_groups(const char *user, gid_t primary, gid_t **gids, int *co
 	if (primary != (gid_t)-1) list[known++] = primary;
 
 	all = known;
-	dslocal_add_groups(&paths, user, &list, &all);
+	dslocal_add_groups(&dslocal_module_paths, user, &list, &all);
 	if (all > known)
 	{
 		grown = realloc(*gids, ((size_t)*count + all - known) * sizeof(gid_t));

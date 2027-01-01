@@ -1015,6 +1015,9 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	gid_t gid, basegid;
 	gid_t *gidlist;
 	struct passwd *pw;
+#ifdef DARLING
+	char *canonical = NULL;
+#endif
 
 	if (user == NULL) return NULL;
 
@@ -1024,16 +1027,29 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	basegid = -1;
 
 	item = si->vtable->sim_user_byname(si, user);
+#ifdef DARLING
+	if (item == NULL) item = si_user_byname(si_module_static_dslocal(), user);
+#endif
 	if (item != NULL)
 	{
 		pw = (struct passwd *)((uintptr_t)item + sizeof(si_item_t));
 		basegid = pw->pw_gid;
+#ifdef DARLING
+		/* A group lists its members by the names of their records, and the user may have been given by an alias. */
+		if (string_not_equal(user, pw->pw_name)) canonical = strdup(pw->pw_name);
+#endif
 		si_item_release(item);
 		item = NULL;
 	}
 
 	f = fopen(_PATH_GROUP, "r");
-	if (f == NULL) return NULL;
+	if (f == NULL)
+	{
+#ifdef DARLING
+		free(canonical);
+#endif
+		return NULL;
+	}
 
 	_fsi_get_validation(si, VALIDATION_GROUP, _PATH_GROUP, f, &va, &vb);
 
@@ -1065,7 +1081,11 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 
 		for (i = 0; i < ntokens; i++)
 		{
-			if (string_equal(user, members[i]))
+			if (string_equal(user, members[i])
+#ifdef DARLING
+				|| ((canonical != NULL) && string_equal(canonical, members[i]))
+#endif
+				)
 			{
 				gid = atoi(tokens[2]);
 				match = 1;
@@ -1096,6 +1116,14 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 #ifdef DARLING
 	/* The search for a group list ends at the first module that has one, so the local directory node is asked here. */
 	dslocal_module_add_groups(user, basegid, &gidlist, &gidcount);
+	free(canonical);
+
+	/* A user that is in no other group is in its primary one; getgrouplist_2() fails for a user without a list. */
+	if ((gidcount == 0) && (basegid != -1))
+	{
+		gidlist = (gid_t *)reallocf(gidlist, sizeof(gid_t));
+		if (gidlist != NULL) gidlist[gidcount++] = basegid;
+	}
 #endif
 
 	if (gidcount != 0) {

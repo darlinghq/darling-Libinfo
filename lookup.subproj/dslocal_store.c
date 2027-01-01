@@ -952,11 +952,19 @@ add_gid(gid_t **gids, size_t *count, gid_t gid)
 static int
 nests_known_group(const dslocal_record_t *group, const dslocal_record_t *groups, const gid_t *gids, size_t count)
 {
+	/* everyone and localaccounts: on macOS the system calculates their members, which are all accounts */
+	static const gid_t of_all[] = { 12, 61 };
 	const dslocal_record_t *other;
 	uint8_t uuid[16];
 	size_t i;
 
 	if (group->nested_uuids == NULL) return 0;
+
+	for (i = 0; i < sizeof(of_all) / sizeof(of_all[0]); i++)
+	{
+		number_uuid(DSLOCAL_GROUP, of_all[i], uuid);
+		if (has_uuid(group->nested_uuids, uuid)) return 1;
+	}
 
 	for (i = 0; i < count; i++)
 	{

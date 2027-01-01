@@ -6,7 +6,12 @@
 
 #include <si_module.h>
 
+#include "dslocal_store.h"
+
 #pragma GCC visibility push(hidden)
+
+/* Where the node and the flat files are. */
+extern const dslocal_paths_t dslocal_module_paths;
 
 si_mod_t *si_module_static_dslocal(void);
 
