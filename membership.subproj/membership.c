@@ -50,6 +50,9 @@
 #include "darwin_directory_helpers.h"
 #include <os/cleanup.h>
 #endif // DARWIN_DIRECTORY_AVAIABLE
+#ifdef DARLING
+#include "dslocal_membership.h"
+#endif
 
 static const uuid_t _user_compat_prefix = {0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd, 0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00};
 static const uuid_t _group_compat_prefix = {0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0x00, 0x00, 0x00, 0x00};
@@ -520,6 +523,10 @@ mbr_identifier_translate(int id_type, const void *identifier, size_t identifier_
 		}
 	}
 #endif // DARWIN_DIRECTORY_AVAILABLE
+
+#ifdef DARLING
+	if (dslocal_translate(id_type, identifier, identifier_size, target_type, result, rec_type, &rc)) return rc;
+#endif
 
 	switch (target_type) {
 		case ID_TYPE_GID:
@@ -1018,6 +1025,10 @@ mbr_check_membership_ext(int userid_type, const void *userid, size_t userid_size
 				return EINVAL;
 		}
 	}
+#endif
+
+#ifdef DARLING
+	if (dslocal_check_membership(userid_type, userid, userid_size, groupid_type, groupid, isMember, &result)) return result;
 #endif
 
 #ifdef DS_AVAILABLE

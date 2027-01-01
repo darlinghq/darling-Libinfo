@@ -15,6 +15,7 @@ add_definitions(
 )
 
 set(info-membership_sources
+	dslocal_membership.c
 	membership.c
 )
 
