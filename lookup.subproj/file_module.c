@@ -39,6 +39,9 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <ils.h>
+#ifdef DARLING
+#include "dslocal_module.h"
+#endif
 #include <dispatch/dispatch.h>
 #include <TargetConditionals.h>
 #if (TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
@@ -1089,6 +1092,11 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	}
 
 	fclose(f);
+
+#ifdef DARLING
+	/* The search for a group list ends at the first module that has one, so the local directory node is asked here. */
+	dslocal_module_add_groups(user, basegid, &gidlist, &gidcount);
+#endif
 
 	if (gidcount != 0) {
 		item = (si_item_t *)LI_ils_create("L4488s4@", (unsigned long)si, CATEGORY_GROUPLIST, 1, va, vb, user, gidcount, 

@@ -83,6 +83,7 @@ si_mod_t *si_module_static_ds(void);
 #endif
 si_mod_t *si_module_static_mdns(void);
 #ifdef DARLING
+#include "dslocal_module.h"
 si_mod_t *si_module_static_darling(void);
 #endif
 #ifdef DARWIN_DIRECTORY_AVAILABLE
@@ -187,6 +188,9 @@ si_module_with_name(const char *name)
 		/* only used for getpwuid(< SYSTEM_UID_LIMIT) */
 		{ "cache_file", si_module_static_cache_file, NULL },
 		{ "file", si_module_static_file, NULL },
+#ifdef DARLING
+		{ "dslocal", si_module_static_dslocal, NULL },
+#endif
 #ifdef MUSER_AVAILABLE
 		{ "muser", si_module_static_muser, NULL },
 #endif

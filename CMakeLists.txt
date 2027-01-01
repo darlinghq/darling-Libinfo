@@ -8,6 +8,10 @@ if(Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reentrant-storage.py
 			--cc "${HOST_CC}")
 	set_tests_properties(libinfo_reentrant_storage PROPERTIES TIMEOUT 30)
+	add_test(NAME libinfo_dslocal_store
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dslocal-store.py
+			--cc "${HOST_CC}")
+	set_tests_properties(libinfo_dslocal_store PROPERTIES TIMEOUT 120)
 endif()
 
 if(CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_INSTALL_LIBDIR STREQUAL "lib32")
@@ -56,7 +60,7 @@ set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_info.dylib")
 set(libinfo_ppc_dirs ${CMAKE_CURRENT_SOURCE_DIR}/lookup.subproj ${CMAKE_CURRENT_SOURCE_DIR}/gen.subproj
 	${CMAKE_CURRENT_SOURCE_DIR}/membership.subproj ${CMAKE_CURRENT_SOURCE_DIR}/util.subproj)
 set(libinfo_ppc_sources "")
-foreach (f cache_module file_module getnameinfo_link ils kvbuf libinfo search_module si_compare si_data si_getaddrinfo si_module thread_data)
+foreach (f cache_module dslocal_module dslocal_store file_module getnameinfo_link ils kvbuf libinfo search_module si_compare si_data si_getaddrinfo si_module thread_data)
 	list(APPEND libinfo_ppc_sources lookup.subproj/${f}.c)
 endforeach ()
 foreach (f ether_addr getifaddrs getifmaddrs if_indextoname if_nameindex if_nametoindex ip6opt map_v4v6 rthdr vars)

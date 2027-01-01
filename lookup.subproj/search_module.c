@@ -988,6 +988,7 @@ si_module_static_search(void)
 #endif
 #ifdef DARLING
 			"file",
+			"dslocal",
 			"darling-resolver",
 #else
 			"mdns",
@@ -1055,6 +1056,7 @@ si_module_static_search(void)
 #endif
 #ifdef DARLING
 			"file",
+			"dslocal",
 			"darling-resolver",
 #else
 			"mdns",
